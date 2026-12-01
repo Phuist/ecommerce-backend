@@ -1,0 +1,49 @@
+import { Module, NestModule, MiddlewareConsumer } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { validateEnv } from './config/env.validation';
+import { PinoLoggerModule } from './config/logger/logger.module';
+import { AppThrottlerModule } from './config/throttler/throttler.module';
+import { APP_GUARD, APP_FILTER } from '@nestjs/core';
+import { ThrottlerGuard } from '@nestjs/throttler';
+import { CorrelationIdMiddleware } from './core/middlewares/correlation-id.middleware';
+import { AllExceptionsFilter } from './core/filters/all-exceptions.filter';
+import { allConfigs } from './config/configuration';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { TypeOrmConfigService } from './config/database/typeorm-config.service';
+
+const envFile =
+  process.env.NODE_ENV === 'production'
+    ? ['.env.prod', '.env']
+    : ['.env.dev', '.env'];
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true, // biến configmodule thành global để có thể sử dụng ở bất kỳ đâu mà không cần import lại
+      cache: true, // giữ kết quả của các biến môi trường đã đc đọc trong bộ nhớ
+      validate: validateEnv, // cắm hàm kiểm tra vào, hàm validateEnv vừa viết lúc nãy trog src/config/env.validation.ts
+      envFilePath: envFile, // truyền biến envFile
+      load: allConfigs,
+    }),
+    PinoLoggerModule,
+    AppThrottlerModule,
+    TypeOrmModule.forRootAsync({
+      useClass: TypeOrmConfigService,
+    }),
+  ],
+  providers: [
+    {
+      provide: APP_GUARD,
+      useClass: ThrottlerGuard,
+    },
+    {
+      provide: APP_FILTER,
+      useClass: AllExceptionsFilter,
+    },
+  ],
+})
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(CorrelationIdMiddleware).forRoutes('*');
+  }
+}
